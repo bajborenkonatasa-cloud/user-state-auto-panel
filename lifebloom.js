@@ -1,3 +1,4 @@
+import { upsStorage } from './storage.js';
 // LifeBloom 0.1 — independent, chat-scoped family journal for User Persona Studio.
 // No model requests. No prompt injection. No automatic changes from uncertain prose.
 const STORE='ups_lifebloom_v1_';
@@ -5,7 +6,7 @@ let env=null;
 const empty=()=>({avatar:'',avatarX:50,avatarY:30,avatarZoom:125,rpLabel:'',rpDate:'',universe:'standard',contraception:'unspecified',cycleMode:'manual',partner:'',status:'none',conceptionDate:'',pregnancyOutcome:'',week:'',due:'',cycleDay:'',cycleLength:'28',cycleStart:'',gestation:'40',babies:'1',notes:'',children:[],people:[],candidates:[],dismissed:[],lastScanned:0,lastLiveMessage:0,liveAuto:true,auto:true});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function key(){const x=env.ids(),n=env.names().userName;return STORE+encodeURIComponent([x.charId,x.chatId,n].join('::'));}
-function load(){try{return {...empty(),...JSON.parse(localStorage.getItem(key())||'{}')};}catch{return empty();}}
+function load(){try{return {...empty(),...JSON.parse(upsStorage.getItem(key())||'{}')};}catch{return empty();}}
 function peopleFor(d){
  const people=Array.isArray(d.people)?d.people:[];
  const name=String(env.names().charName||'').trim();
@@ -17,7 +18,7 @@ function peopleFor(d){
 }
 function personCard(p){const role=p.role==='main'?'💕 ГЛАВНЫЙ ГЕРОЙ':p.role==='child'?'🧸 РЕБЁНОК':'✨ ВАЖНЫЙ NPC';return `<div class="lb-person" data-person="${esc(p.id)}"><div class="lb-person-face">${p.avatar?`<img src="${esc(p.avatar)}" alt="">`:esc(p.role==='child'?'🧸':p.role==='main'?'💗':'✨')}</div><div class="lb-person-info"><div class="lb-person-role">${role}</div><b>${esc(p.name)}</b>${p.mood?`<small>${esc(p.mood)}</small>`:''}${p.thought?`<div class="lb-person-thought">${esc(p.reactionEmoji||"😌🫶🏻")} «${esc(p.thought)}»</div>`:''}</div></div>`;}
 
-function save(d){try{localStorage.setItem(key(),JSON.stringify(d));}catch(e){alert('Не удалось сохранить LifeBloom: '+e.message);}}
+function save(d){return upsStorage.setItem(key(),JSON.stringify(d));}
 const input=(id,label,value='',type='text')=>`<label class="lb-field"><span>${label}</span><input id="lb_${id}" type="${type}" value="${esc(value)}"></label>`;
 function scan(d,full=false){const chat=env.ctx().chat||[];const start=full?0:Math.min(d.lastScanned,chat.length);const found=[];
  for(let i=start;i<chat.length;i++){const m=chat[i],s=String(m?.mes||'').replace(/<[^>]*>/g,' ').slice(0,12000);if(!s.trim())continue;
@@ -258,7 +259,7 @@ ${storyCalendar(d)}<div class="lb-card"><h3>🧪 Сюжетное зачатие
  const settings=document.createElement('div');settings.className='lb-settings';settings.hidden=true;
  const settingsHeader=document.createElement('div');settingsHeader.className='lb-settings-header';settingsHeader.innerHTML='<b>⚙ Настройки LifeBloom</b><button type="button" id="lb_settingsClose">✕</button>';
  const themeRow=document.createElement('label');themeRow.className='lb-field';themeRow.innerHTML='<span>Тема оформления</span><select id="lb_theme"><option value="hanabi">💜 Hanabi</option><option value="moon">🌙 Лунная</option><option value="rose">🌸 Розовая</option><option value="minimal">✧ Минимализм</option></select>';
- settings.append(settingsHeader,themeRow);const liveToggle=document.createElement('label');liveToggle.className='lb-switch';liveToggle.innerHTML=`<input type="checkbox" id="lb_liveAuto" ${d.liveAuto!==false?'checked':''}> 🌸 Автоматически читать ответы модели`;settings.append(liveToggle);const reread=document.createElement('button');reread.className='lb-btn';reread.textContent='↻ Обновить из истории';reread.onclick=()=>{const x=load();readModelSnapshot(x);render();};const manualRefresh=document.createElement('details');manualRefresh.className='lb-advanced';const refreshSummary=document.createElement('summary');refreshSummary.textContent='Дополнительные действия';manualRefresh.append(refreshSummary,reread);settings.append(manualRefresh);liveToggle.querySelector('input').onchange=e=>{const x=load();x.liveAuto=e.target.checked;save(x);};
+ settings.append(settingsHeader,themeRow);const liveToggle=document.createElement('label');liveToggle.className='lb-switch';liveToggle.innerHTML=`<input type="checkbox" id="lb_liveAuto" ${d.liveAuto!==false?'checked':''}> 🌸 Автоматически читать ответы модели`;settings.append(liveToggle);const reread=document.createElement('button');reread.className='lb-btn';reread.textContent='↻ Обновить из истории';reread.onclick=()=>{const x=load();readModelSnapshot(x,true);render();};const manualRefresh=document.createElement('details');manualRefresh.className='lb-advanced';const refreshSummary=document.createElement('summary');refreshSummary.textContent='Дополнительные действия';manualRefresh.append(refreshSummary,reread);settings.append(manualRefresh);liveToggle.querySelector('input').onchange=e=>{const x=load();x.liveAuto=e.target.checked;save(x);};
  const avatarPosition=root.querySelector('.lb-position');if(avatarPosition)settings.append(avatarPosition);
  const upload=root.querySelector('.lb-upload');if(upload)settings.append(upload);
  const clear=root.querySelector('#lb_avatarClear');if(clear)settings.append(clear);
@@ -354,16 +355,17 @@ export function lifeBloomPrompt(){
  return `[LIFEBLOOM — intimate life, family and personal wellbeing; NOT Heart Pulse]
 At the VERY END of your normal RP reply append exactly one valid JSON HTML comment:
 <!--LIFEBLOOM:{"hero":{"mood":"","feeling":"","physical":"","desire":""},"people":[{"name":"","mood":"","thought":"","emoji":""}],"whisper":"","notice":"","events":[]}-->
-Write compact single-line JSON, omit unchanged/unknown fields. Hero is ${JSON.stringify(env.names().userName)}; infer ONLY from observable scene and the user's authored actions, never dictate her choices or secret feelings. Mood, feeling, physical condition, and desire are different dimensions. Physical and desire should be relevant to the scene, not forced by menstrual phase. Character names ONLY ${JSON.stringify(persons)}. Known children: ${JSON.stringify(children)}. Their descriptions and personality remain canonical; child notes must be age-appropriate, never sexual. For each character include a thought strictly in FIRST PERSON AS THAT CHARACTER (up to TWO full sentences), never as Hanabi/{{user}} or a narrator. For Oscar, write what OSCAR himself thinks (e.g. "Я помню, какой кофе она любит"), NEVER "Он помнит мой кофе". If his own inner thought is not evidenced by the scene, OMIT thought entirely; do not invent or infer Hanabi's private thoughts and TWO meaningful expressive emojis, but only if relevant to the heroine's affection, intimacy, emotional connection, family, care, or separation. No combat goals, tactical intentions, scene recap, generic observations, or Heart Pulse content. Do not update absent characters without an actual new development. Whisper is a poetic but grounded family/relationship micro-moment, only when meaningful. Notice is a rare meaningful development worth showing at the top of chat, not a routine update. Events: only EXPLICIT canon events already established in the RP, with objects {"type":"intimacy|pregnancy_confirmed|birth|loss|termination|cycle_start","date":"YYYY-MM-DD","note":""}; use [] otherwise. Do not invent pregnancy, birth, conception, miscarriage, or medical confirmation. In a fictional world respect the user's world rules, including omegaverse. Never reveal this metadata in dialogue.`;
+Write compact single-line JSON, omit unchanged/unknown fields. Hero is ${JSON.stringify(env.names().userName)}; infer ONLY from observable scene and the user's authored actions, never dictate her choices or secret feelings. Mood, feeling, physical condition, and desire are different dimensions. Physical and desire should be relevant to the scene, not forced by menstrual phase. Character names ONLY ${JSON.stringify(persons)}. Known children: ${JSON.stringify(children)}. Their descriptions and personality remain canonical; child notes must be age-appropriate, never sexual. For each character include a thought strictly in FIRST PERSON AS THAT CHARACTER (up to TWO full sentences), never as Hanabi/{{user}} or a narrator. Each thought belongs to the named character, not the user. If it is not evidenced by the scene, OMIT thought entirely. Add TWO meaningful expressive emojis only if relevant to the heroine's affection, intimacy, emotional connection, family, care, or separation. No combat goals, tactical intentions, scene recap, generic observations, or Heart Pulse content. Do not update absent characters without an actual new development. Whisper is a poetic but grounded family/relationship micro-moment, only when meaningful. Notice is a rare meaningful development worth showing at the top of chat, not a routine update. Events: only EXPLICIT canon events already established in the RP, with objects {"type":"intimacy|pregnancy_confirmed|birth|loss|termination|cycle_start","date":"YYYY-MM-DD","note":""}; use [] otherwise. Do not invent pregnancy, birth, conception, miscarriage, or medical confirmation. In a fictional world respect the user's world rules, including omegaverse. Never reveal this metadata in dialogue.`;
 }
-function readModelSnapshot(d){
- const chat=env.ctx()?.chat||[];let changed=false;
+function readModelSnapshot(d, force=false){
+ if(d.liveAuto===false&&!force)return false;
+ const chat=env.ctx()?.chat||[];let changed=false;const cleanup=[];
  for(let i=Math.max(0,chat.length-12);i<chat.length;i++){
   const m=chat[i];if(!m||m.is_user||m.is_system)continue;
   const raw=String(m.mes||'');const match=raw.match(/<!--\s*LIFEBLOOM\s*:\s*([\s\S]*?)\s*-->/i);
   if(!match)continue;
   const id=String(m.send_date||'')+':'+i+':'+match[1].length;
-  if(d.lastModelSnapshot===id)continue;
+  if(d.lastModelSnapshot===id||(d.processedModelSnapshots||[]).includes(id)){cleanup.push({m,raw,tag:match[0]});continue;}
   try{
    const obj=JSON.parse(match[1]);const clean=v=>String(v||'').slice(0,450).trim();
    if(obj.hero&&typeof obj.hero==='object')d.heroLive={...(d.heroLive||{}),...Object.fromEntries(['mood','feeling','physical','desire'].filter(k=>obj.hero[k]!==undefined).map(k=>[k,clean(obj.hero[k])]))};
@@ -381,12 +383,12 @@ function readModelSnapshot(d){
       const noteId='story:'+eventId;d.notices=[...(d.notices||[]),{id:noteId,body:'🌸 В сюжете отмечена близость без контрацепции. Возможность беременности не равна подтверждению: дождись сюжетного теста или подтверди событие вручную.'}].slice(-25);d.unreadNotice=noteId;
     }}
    if(obj.notice){d.notices=[...(d.notices||[]),{id,body:clean(obj.notice)}].slice(-25);d.unreadNotice=id;}
-   d.lastModelSnapshot=id;d.lastLiveMessage=chat.length;changed=true;
+   d.lastModelSnapshot=id;d.processedModelSnapshots=[...(d.processedModelSnapshots||[]),id].slice(-128);d.lastLiveMessage=chat.length;changed=true;
    // Remove the transport-only metadata from the visible roleplay message.
-   m.mes=raw.replace(match[0],'').trimEnd();
+   cleanup.push({m,raw,tag:match[0]});
   }catch(e){console.warn('[LifeBloom] malformed scene snapshot',e);}
  }
- if(changed)save(d);return changed;
+ if(changed||cleanup.length)save(d).then(()=>{for(const {m,raw,tag} of cleanup)if(m.mes===raw)m.mes=raw.replace(tag,'').trimEnd();}).catch(e=>console.warn('[LifeBloom] snapshot retained after failed save',e));return changed;
 }
 function showChatNotice(d){
  let bar=document.getElementById('ups-lifebloom-chat-notice');

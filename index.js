@@ -1,10 +1,11 @@
+import { initStorage, upsStorage, flushStorage, exportStorage, importStorage } from './storage.js';
 import { setupLifeBloom, lifeBloomTab, refreshLifeBloom, onLifeBloomMessage, lifeBloomPrompt } from './lifebloom.js';
 import { getContext } from '../../../extensions.js';
 import { eventSource, event_types, setExtensionPrompt, extension_prompt_types, extension_prompt_roles } from '../../../../script.js';
 
-console.log('[User Persona Studio v4.1.9] module loaded');
+console.log('[User Persona Studio v4.1.12] module loaded');
 
-const VERSION = '4.1.10';
+const VERSION = '4.1.12';
 const PREFIX = 'user_persona_studio_v4_';
 const CARDS_KEY = PREFIX + 'cards';
 const GLOBAL_KEY = PREFIX + 'global';
@@ -152,15 +153,15 @@ function defaults() {
 
 function migrateOld() {
     try {
-        if (localStorage.getItem(chatKey())) return;
-        const raw = localStorage.getItem(oldChatKey()); if (!raw) return;
+        if (upsStorage.getItem(chatKey())) return;
+        const raw = upsStorage.getItem(oldChatKey()); if (!raw) return;
         const old = JSON.parse(raw); const d = defaults();
         Object.assign(d, {
             feelings:old.feelings||'', thoughts:old.thoughts||'', secrets:old.secrets||'', goals:old.goals||'', desires:old.desires||'',
             relationship:old.relationship||'', trust:old.trust||'50', tension:old.tension||'50', affection:old.affection||'50', desire:old.desire||'50',
             modelNotes:old.notes||'', includeModelNotes:!!String(old.notes||'').trim(), autoInject:old.autoInject !== false, showPreview:!!old.showPreview
         });
-        localStorage.setItem(chatKey(), JSON.stringify(d));
+        upsStorage.setItem(chatKey(), JSON.stringify(d));
         console.log('[User Persona Studio] migrated v3.3 state');
     } catch (e) { console.warn('[User Persona Studio] migration failed', e); }
 }
@@ -172,8 +173,8 @@ function profileKey(){
 function loadState() {
     migrateOld();
     try {
-        const chatData = JSON.parse(localStorage.getItem(chatKey()) || '{}');
-        const profileData = JSON.parse(localStorage.getItem(profileKey()) || '{}');
+        const chatData = JSON.parse(upsStorage.getItem(chatKey()) || '{}');
+        const profileData = JSON.parse(upsStorage.getItem(profileKey()) || '{}');
         return { ...defaults(), ...chatData, fullProfile: profileData.fullProfile ?? '' };
     } catch {
         return defaults();
@@ -181,15 +182,15 @@ function loadState() {
 }
 function saveState(data) {
     try {
-        localStorage.setItem(chatKey(), JSON.stringify(data));
-        localStorage.setItem(profileKey(), JSON.stringify({ fullProfile: data.fullProfile || '' }));
+        upsStorage.setItem(chatKey(), JSON.stringify(data));
+        upsStorage.setItem(profileKey(), JSON.stringify({ fullProfile: data.fullProfile || '' }));
     } catch (e) {
         console.error('[User Persona Studio] save failed', e);
         window.toastr?.error?.('Не удалось сохранить данные User Persona Studio.');
     }
 }
-function loadCards() { try { const v=JSON.parse(localStorage.getItem(CARDS_KEY)||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } }
-function saveCards(cards) { localStorage.setItem(CARDS_KEY, JSON.stringify(cards)); }
+function loadCards() { try { const v=JSON.parse(upsStorage.getItem(CARDS_KEY)||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } }
+function saveCards(cards) { upsStorage.setItem(CARDS_KEY, JSON.stringify(cards)); }
 function uuid() { return (crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2)}`); }
 
 function currentScopedCards() {
@@ -200,19 +201,19 @@ function currentScopedCards() {
 async function imageStoreSet(key, value) {
     const lf = globalThis.SillyTavern?.libs?.localforage;
     if (lf) return lf.setItem(DB_KEY + ':' + key, value);
-    try { localStorage.setItem(DB_KEY + ':' + key, value); } catch { throw new Error('Не удалось сохранить изображение. Оно слишком большое для локального хранилища.'); }
+    try { await upsStorage.setItem(DB_KEY + ':' + key, value); } catch { throw new Error('Не удалось сохранить изображение. Оно слишком большое для локального хранилища.'); }
 }
 async function imageStoreGet(key) {
     if (!key) return null;
     const lf = globalThis.SillyTavern?.libs?.localforage;
-    if (lf) return await lf.getItem(DB_KEY + ':' + key);
-    return localStorage.getItem(DB_KEY + ':' + key);
+    if (lf) { const value=await lf.getItem(DB_KEY + ':' + key); if(value!=null)return value; }
+    return upsStorage.getItem(DB_KEY + ':' + key);
 }
 async function imageStoreRemove(key) {
     if (!key) return;
     const lf = globalThis.SillyTavern?.libs?.localforage;
-    if (lf) return lf.removeItem(DB_KEY + ':' + key);
-    localStorage.removeItem(DB_KEY + ':' + key);
+    if (lf) await lf.removeItem(DB_KEY + ':' + key);
+    await upsStorage.removeItem(DB_KEY + ':' + key);
 }
 
 function getData() {
@@ -304,10 +305,11 @@ function updateInjection(data=loadState()) {
     catch(e){ console.error('[User Persona Studio] injection error',e); }
 }
 
-function saveAllNow(){
+async function saveAllNow(){
     try{
         const d=getData();
         saveState(d);
+        await flushStorage();
         updateInjection(d);
         updatePreview(d);
         renderStatus();
@@ -708,6 +710,7 @@ function updatePresetButtons(k){document.querySelectorAll('#'+PANEL_ID+' .ups_pr
 
 async function attachImagesInterceptor(chat,_contextSize,_abort,type){
     if(type==='quiet'||!Array.isArray(chat)||!chat.length)return;
+    await initStorage();
     const d=loadState(); if(!d.autoInject)return;
     let last=chat[chat.length-1]; if(!last?.is_user)return;
     const imgs=[];
@@ -733,9 +736,9 @@ function clearOneShotAfterReply(){
 
 async function exportBackup(){
     const cards=loadCards();const images={};for(const c of cards){if(c.imageKey&&!images[c.imageKey]){const d=await imageStoreGet(c.imageKey);if(d)images[c.imageKey]=d;}}
-    const payload={app:'User Persona Studio',version:VERSION,exportedAt:new Date().toISOString(),chatState:loadState(),cards,images};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='user-persona-studio-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    const payload={app:'User Persona Studio',version:VERSION,storageRecords:exportStorage(),exportedAt:new Date().toISOString(),chatState:loadState(),cards,images};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='user-persona-studio-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
-async function importBackup(e){const f=e.target.files?.[0];if(!f)return;try{const x=JSON.parse(await f.text());if(!x||!Array.isArray(x.cards))throw new Error('bad');if(x.chatState)saveState({...defaults(),...x.chatState});saveCards(x.cards);for(const [k,v] of Object.entries(x.images||{}))await imageStoreSet(k,v);setValues(loadState());renderCards();updateInjection(loadState());window.toastr?.success?.('Резервная копия восстановлена');}catch{window.toastr?.error?.('Не удалось импортировать JSON');}finally{e.target.value='';}}
+async function importBackup(e){const f=e.target.files?.[0];if(!f)return;try{const x=JSON.parse(await f.text());if(!x||!Array.isArray(x.cards))throw new Error('bad');if(x.storageRecords){await importStorage(x.storageRecords);}else{if(x.chatState)saveState({...defaults(),...x.chatState});saveCards(x.cards);}for(const [k,v] of Object.entries(x.images||{}))await imageStoreSet(k,v);await flushStorage();setValues(loadState());refreshLifeBloom();renderCards();updateInjection(loadState());window.toastr?.success?.('Резервная копия восстановлена');}catch{window.toastr?.error?.('Не удалось импортировать JSON');}finally{e.target.value='';}}
 
 function findTopHolder(){
     return document.querySelector('#top-settings-holder')
@@ -831,13 +834,14 @@ function keepTopButtonAlive(){
 
 function bindSaveGuards(){
     if(globalThis.__ups4_save_guards) return;
-    const persist=()=>{ try{ if(el(PANEL_ID)) saveState(getData()); }catch(e){ console.warn('[User Persona Studio] background save failed',e); } };
+    const persist=()=>{ try{ if(el(PANEL_ID)?.classList.contains('ups_open')) saveState(getData()); }catch(e){ console.warn('[User Persona Studio] background save failed',e); } };
     window.addEventListener('beforeunload',persist);
     document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden') persist(); });
     globalThis.__ups4_save_guards=true;
 }
 
-jQuery(document).ready(()=>{
+jQuery(document).ready(async()=>{
+    try { await initStorage(); } catch(e) { console.error('[UPS] storage initialization failed; legacy data preserved',e); return; }
     init();
     bindSaveGuards();
     keepTopButtonAlive();
